@@ -1,5 +1,7 @@
 # Break Reminder (WarningApp)
 
+[简体中文](README.md) | **English**
+
 A .NET 8 WinForms-based timed break reminder tool that helps you build a healthy habit of taking regular breaks.
 
 ## Features
@@ -69,9 +71,15 @@ warning/
 ├── build.ps1           # Build & package script
 ├── main.ico            # Application icon
 ├── main.png            # Reminder screen background
+├── README.md           # Chinese README
+├── README.en.md        # English README
 └── license.txt         # MIT License
 ```
 
 ## License
 
 [MIT License](license.txt)
+
+---
+
+[简体中文](README.md) | **English**

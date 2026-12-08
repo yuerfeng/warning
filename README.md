@@ -1,5 +1,7 @@
 # 休息提醒 (WarningApp)
 
+**简体中文** | [English](README.en.md)
+
 一个基于 .NET 8 WinForms 的定时休息提醒工具，帮助你养成定时休息的好习惯。
 
 ## 功能特性
@@ -69,9 +71,15 @@ warning/
 ├── build.ps1           # 构建打包脚本
 ├── main.ico            # 应用图标
 ├── main.png            # 提醒界面背景图
+├── README.md           # 中文说明
+├── README.en.md        # 英文说明
 └── license.txt         # MIT 许可证
 ```
 
 ## 许可证
 
 [MIT License](license.txt)
+
+---
+
+**简体中文** | [English](README.en.md)
