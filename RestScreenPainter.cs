@@ -19,6 +19,7 @@ namespace WarningApp
         public float HoldProgress;      // 0~1，长按退出时的填充进度
         public string Tip;
         public float TipAlpha;          // 0~1，提示语淡入淡出
+        public string Title;            // 圆环上方的标题（按界面语言）
     }
 
     // 休息界面整屏自绘：背景压暗 + 渐晕 + 呼吸光晕 + 漂浮光点 + 环形进度 + 大字倒计时 + 提示语
@@ -37,6 +38,9 @@ namespace WarningApp
         }
 
         private const int ParticleCount = 54;
+
+        // 逐字符绘制时用固定格式，MeasureTrailingSpaces 保证英文字符串里的空格不被吞掉
+        private static readonly StringFormat Typographic = CreateTypographicFormat();
 
         private readonly string imagePath;
         private readonly Particle[] particles;
@@ -57,8 +61,9 @@ namespace WarningApp
         public RestScreenPainter(string imagePath)
         {
             this.imagePath = imagePath;
-            this.countdownFamily = PickFamily("Microsoft YaHei UI Light", "Microsoft YaHei UI", "微软雅黑", "Segoe UI");
-            this.uiFamily = PickFamily("Microsoft YaHei UI", "微软雅黑", "Segoe UI");
+            // 字体按当前界面语言选择：中文用雅黑，英文用 Segoe UI
+            this.countdownFamily = UiStrings.DisplayFont;
+            this.uiFamily = UiStrings.BodyFont;
             this.particles = CreateParticles();
             this.glowLayer = CreateGlowLayer();
         }
@@ -100,7 +105,7 @@ namespace WarningApp
             DrawOrbit(g, cx, cy, radius, clock);
             DrawRing(g, cx, cy, radius, frame);
             DrawCountdown(g, cx, cy, frame);
-            DrawTitle(g, cx, cy, radius, size);
+            DrawTitle(g, cx, cy, radius, size, frame);
             DrawTip(g, cx, cy, radius, size, frame);
             DrawBottomProgress(g, size, frame);
             DrawExitButton(g, size, frame);
@@ -115,25 +120,6 @@ namespace WarningApp
             DisposeLayers();
             glowLayer?.Dispose();
             glowLayer = null;
-        }
-
-        private static string PickFamily(params string[] names)
-        {
-            foreach (string name in names)
-            {
-                try
-                {
-                    using (var family = new FontFamily(name))
-                    {
-                        return name;
-                    }
-                }
-                catch
-                {
-                    // 字体不存在时继续尝试下一个
-                }
-            }
-            return FontFamily.GenericSansSerif.Name;
         }
 
         private static Particle[] CreateParticles()
@@ -383,7 +369,7 @@ namespace WarningApp
             float height = font.GetHeight(g);
             float x = cx - width / 2f;
             float y = cy - height / 2f;
-            var format = StringFormat.GenericTypographic;
+            StringFormat format = Typographic;
 
             using (var shadow = new SolidBrush(Color.FromArgb(110, 0, 0, 0)))
             using (var brush = new SolidBrush(Color.FromArgb(246, 255, 255, 255)))
@@ -397,14 +383,16 @@ namespace WarningApp
             }
         }
 
-        private void DrawTitle(Graphics g, float cx, float cy, float radius, Size size)
+        private void DrawTitle(Graphics g, float cx, float cy, float radius, Size size, RestScreenFrame frame)
         {
-            if (titleFont == null)
+            if (titleFont == null || string.IsNullOrEmpty(frame.Title))
             {
                 return;
             }
             float y = cy - radius - size.Height * 0.062f;
-            DrawTracked(g, "休息一下", titleFont, size.Height * 0.008f, Color.FromArgb(190, 255, 255, 255), cx, y);
+            // 拉丁字母字距不能像汉字放那么开
+            float tracking = UiStrings.IsEnglish ? size.Height * 0.0028f : size.Height * 0.008f;
+            DrawTracked(g, frame.Title, titleFont, tracking, Color.FromArgb(190, 255, 255, 255), cx, y);
         }
 
         private void DrawTip(Graphics g, float cx, float cy, float radius, Size size, RestScreenFrame frame)
@@ -415,7 +403,8 @@ namespace WarningApp
             }
             int alpha = (int)Math.Clamp(210f * frame.TipAlpha, 0f, 255f);
             float y = cy + radius + size.Height * 0.062f;
-            DrawTracked(g, frame.Tip, tipFont, size.Height * 0.0025f, Color.FromArgb(alpha, 235, 238, 242), cx, y);
+            float tracking = UiStrings.IsEnglish ? size.Height * 0.0012f : size.Height * 0.0025f;
+            DrawTracked(g, frame.Tip, tipFont, tracking, Color.FromArgb(alpha, 235, 238, 242), cx, y);
         }
 
         private void DrawBottomProgress(Graphics g, Size size, RestScreenFrame frame)
@@ -497,7 +486,7 @@ namespace WarningApp
             float height = font.GetHeight(g);
             float x = centerX - width / 2f;
             float y = centerY - height / 2f;
-            var format = StringFormat.GenericTypographic;
+            StringFormat format = Typographic;
 
             using (var shadow = new SolidBrush(Color.FromArgb((int)(color.A * 0.45f), 0, 0, 0)))
             using (var brush = new SolidBrush(color))
@@ -513,7 +502,15 @@ namespace WarningApp
 
         private static float MeasureChar(Graphics g, string text, Font font)
         {
-            return g.MeasureString(text, font, new SizeF(4000f, 4000f), StringFormat.GenericTypographic).Width;
+            return g.MeasureString(text, font, new SizeF(4000f, 4000f), Typographic).Width;
+        }
+
+        private static StringFormat CreateTypographicFormat()
+        {
+            return new StringFormat(StringFormat.GenericTypographic)
+            {
+                FormatFlags = StringFormatFlags.NoClip | StringFormatFlags.MeasureTrailingSpaces
+            };
         }
 
         private static GraphicsPath RoundedRect(Rectangle rect, float radius)

@@ -12,6 +12,7 @@ A .NET 8 WinForms-based timed break reminder tool that helps you build a healthy
 - **System Tray** — Minimizes to system tray, staying out of your way
 - **Flexible Settings** — Customizable break interval and break duration
 - **Selectable Exit Mode** — Choose between "hold 3 seconds", "enter a verification code", or "locked for the first 70% of the break"
+- **Bilingual UI** — The app, reminder texts and the installer are available in English and Chinese; the app follows the system language by default and can be switched in Settings
 - **Auto Start** — Option to launch at Windows startup during installation
 - **Persistent Settings** — Configuration saved automatically to `settings.ini`
 
@@ -49,6 +50,7 @@ Build output is located in `bin\Release\net8.0-windows10.0.22000.0\`, and the in
    - **Hold 3 seconds** — The exit button only works after being held for 3 seconds; releasing early resets it
    - **Verification code** — Click exit, then type the 4-digit code shown on screen and press Enter
    - **Locked for the first 70%** — The exit button stays locked until 70% of the break has elapsed
+6. The "Language" option in Settings offers "System default / 中文 / English" and applies immediately (tray menu and settings refresh right away)
 
 ## Project Structure
 
@@ -60,6 +62,7 @@ warning/
 ├── WarningForm.cs      # Break reminder form (full-screen lock, input hooks)
 ├── RestScreenPainter.cs # Full-screen painting (glow / particles / progress ring)
 ├── RestExitMode.cs     # Exit mode enum (hold/captcha/time gate)
+├── Localization.cs     # Chinese/English texts and font selection
 ├── WarningApp.csproj   # Project configuration
 ├── app.manifest        # Application manifest
 ├── installer.nsi       # NSIS installer script

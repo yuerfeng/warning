@@ -26,6 +26,9 @@ namespace WarningApp
         // 结束休息的方式（长按 / 验证码 / 前 70% 禁止退出）
         public RestExitMode ExitMode { get; set; } = RestExitMode.LongPress;
         
+        // 界面语言（跟随系统 / 中文 / 英文）
+        public AppLanguage Language { get; set; } = AppLanguage.Auto;
+        
         // INI文件操作API
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         private static extern bool WritePrivateProfileString(string lpAppName, string lpKeyName, string lpString, string lpFileName);
@@ -53,32 +56,52 @@ namespace WarningApp
             
             InitializeNotifyIcon();
             LoadSettings();
+            UiStrings.Apply(Language);
+            ApplyLanguageTexts();
             InitializeTimer();
             this.Hide();
             
             // 显示启动提示
-            notifyIcon.BalloonTipTitle = "休息提醒";
-            notifyIcon.BalloonTipText = "应用已启动，将在右下角托盘运行。";
+            notifyIcon.BalloonTipTitle = UiStrings.AppName;
+            notifyIcon.BalloonTipText = UiStrings.StartedHint;
             notifyIcon.ShowBalloonTip(2000);
         }
 
         private void InitializeNotifyIcon()
         {
             notifyIcon = new NotifyIcon();
-            notifyIcon.Text = "休息提醒";
             notifyIcon.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             notifyIcon.Visible = true;
 
             contextMenuStrip = new ContextMenuStrip();
-            settingMenuItem = new ToolStripMenuItem("设置");
+            settingMenuItem = new ToolStripMenuItem();
             settingMenuItem.Click += SettingMenuItem_Click;
-            exitMenuItem = new ToolStripMenuItem("退出");
+            exitMenuItem = new ToolStripMenuItem();
             exitMenuItem.Click += ExitMenuItem_Click;
 
             contextMenuStrip.Items.Add(settingMenuItem);
             contextMenuStrip.Items.Add(exitMenuItem);
 
             notifyIcon.ContextMenuStrip = contextMenuStrip;
+            ApplyLanguageTexts();
+        }
+        
+        // 语言切换后刷新窗口标题、托盘提示与菜单文案
+        public void ApplyLanguageTexts()
+        {
+            this.Text = UiStrings.AppName;
+            if (notifyIcon != null)
+            {
+                notifyIcon.Text = UiStrings.AppName;
+            }
+            if (settingMenuItem != null)
+            {
+                settingMenuItem.Text = UiStrings.MenuSettings;
+            }
+            if (exitMenuItem != null)
+            {
+                exitMenuItem.Text = UiStrings.MenuExit;
+            }
         }
         
         private void InitializeMainPicture()
@@ -87,7 +110,6 @@ namespace WarningApp
             this.Width = 800;
             this.Height = 450;
             this.StartPosition = FormStartPosition.CenterScreen;
-            this.Text = "休息提醒";
             
             // 创建并配置PictureBox
             mainPictureBox = new PictureBox();
@@ -112,12 +134,30 @@ namespace WarningApp
 
         private void SettingMenuItem_Click(object? sender, EventArgs e)
         {
+            ShowSettings();
+        }
+
+        // 打开设置窗口（语言切换后会用它重新打开一次）
+        public void ShowSettings()
+        {
             if (settingForm == null || settingForm.IsDisposed)
             {
                 settingForm = new SettingForm(this);
             }
             settingForm.Show();
             settingForm.Activate();
+        }
+
+        // 保存设置后给一个明确反馈，避免误以为设置没生效
+        public void ShowSavedHint()
+        {
+            if (notifyIcon == null)
+            {
+                return;
+            }
+            notifyIcon.BalloonTipTitle = UiStrings.AppName;
+            notifyIcon.BalloonTipText = UiStrings.SettingsSaved;
+            notifyIcon.ShowBalloonTip(3000);
         }
 
         private void ExitMenuItem_Click(object? sender, EventArgs e)
@@ -223,6 +263,13 @@ namespace WarningApp
                 {
                     ExitMode = (RestExitMode)exitMode;
                 }
+
+                // 加载界面语言，未配置时跟随系统
+                GetPrivateProfileString("Settings", "Language", "0", sb, sb.Capacity, iniFilePath);
+                if (int.TryParse(sb.ToString(), out int language) && Enum.IsDefined(typeof(AppLanguage), language))
+                {
+                    Language = (AppLanguage)language;
+                }
             }
         }
         
@@ -231,6 +278,7 @@ namespace WarningApp
             WritePrivateProfileString("Settings", "IntervalMinutes", IntervalMinutes.ToString(), iniFilePath);
             WritePrivateProfileString("Settings", "RestSeconds", RestSeconds.ToString(), iniFilePath);
             WritePrivateProfileString("Settings", "ExitMode", ((int)ExitMode).ToString(), iniFilePath);
+            WritePrivateProfileString("Settings", "Language", ((int)Language).ToString(), iniFilePath);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -268,7 +316,6 @@ namespace WarningApp
         {
             this.components = new System.ComponentModel.Container();
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.Text = "休息提醒";
             this.ShowInTaskbar = false;
         }
     }

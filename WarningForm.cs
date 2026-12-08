@@ -24,16 +24,8 @@ namespace WarningApp
         private bool exitLocked;
         private float holdProgress;
         
-        // 休息提示语轮播
-        private static readonly string[] Tips =
-        {
-            "慢慢吸气 4 秒，再缓缓呼气 6 秒",
-            "把视线移到 6 米以外的地方",
-            "站起来走动一下，活动肩膀和脖子",
-            "闭上眼，放松一下眼周肌肉",
-            "喝口水，让身体歇一会儿",
-            "转转眼球，再看看远处"
-        };
+        // 休息提示语轮播（按当前界面语言取文案）
+        private readonly string[] tips = UiStrings.Tips;
         private const int TipIntervalMilliseconds = 9000;
         private const int TipFadeMilliseconds = 700;
         private int tipIndex;
@@ -142,7 +134,7 @@ namespace WarningApp
         {
             if (animationClock.ElapsedMilliseconds - tipShownAt >= TipIntervalMilliseconds)
             {
-                tipIndex = (tipIndex + 1) % Tips.Length;
+                tipIndex = (tipIndex + 1) % tips.Length;
                 tipShownAt = animationClock.ElapsedMilliseconds;
             }
             Invalidate();
@@ -184,16 +176,18 @@ namespace WarningApp
             {
                 case RestExitMode.Captcha:
                     exitLocked = false;
-                    exitText = "退出（需验证码）";
+                    exitText = UiStrings.ExitNeedCode;
                     break;
                 case RestExitMode.TimeGate:
                     int lockedSeconds = ExitUnlockElapsedSeconds - (totalSeconds - restSeconds);
                     exitLocked = lockedSeconds > 0;
-                    exitText = lockedSeconds > 0 ? $"提前结束（{FormatTime(lockedSeconds)}）" : "提前结束";
+                    exitText = lockedSeconds > 0
+                        ? string.Format(UiStrings.ExitEarlyFormat, FormatTime(lockedSeconds))
+                        : UiStrings.ExitEarly;
                     break;
                 default:
                     exitLocked = false;
-                    exitText = "长按 3 秒退出";
+                    exitText = UiStrings.ExitHold;
                     break;
             }
         }
@@ -301,8 +295,9 @@ namespace WarningApp
                 ExitHover = exitHover,
                 ExitLocked = exitLocked,
                 HoldProgress = holdProgress,
-                Tip = Tips[tipIndex],
-                TipAlpha = CurrentTipAlpha()
+                Tip = tips[tipIndex],
+                TipAlpha = CurrentTipAlpha(),
+                Title = UiStrings.RestTitle
             };
             painter.Draw(e.Graphics, ClientSize, frame);
         }
@@ -400,8 +395,8 @@ namespace WarningApp
             
             captchaTitleLabel = new Label();
             captchaTitleLabel.ForeColor = Color.White;
-            captchaTitleLabel.Font = new Font("微软雅黑", 11F);
-            captchaTitleLabel.Text = "请输入验证码以结束休息";
+            captchaTitleLabel.Font = new Font(UiStrings.BodyFont, 11F);
+            captchaTitleLabel.Text = UiStrings.CaptchaTitle;
             captchaTitleLabel.TextAlign = ContentAlignment.MiddleCenter;
             captchaTitleLabel.Location = new Point(0, 12);
             captchaTitleLabel.Size = new Size(380, 26);
@@ -426,8 +421,8 @@ namespace WarningApp
             
             captchaHintLabel = new Label();
             captchaHintLabel.ForeColor = Color.FromArgb(200, 200, 200);
-            captchaHintLabel.Font = new Font("微软雅黑", 9F);
-            captchaHintLabel.Text = "输入上面的数字后按回车确认";
+            captchaHintLabel.Font = new Font(UiStrings.BodyFont, 9F);
+            captchaHintLabel.Text = UiStrings.CaptchaHint;
             captchaHintLabel.TextAlign = ContentAlignment.MiddleCenter;
             captchaHintLabel.Location = new Point(0, 132);
             captchaHintLabel.Size = new Size(380, 24);
@@ -447,7 +442,7 @@ namespace WarningApp
             }
             RefreshCaptchaCode();
             captchaTextBox.Clear();
-            captchaHintLabel.Text = "输入上面的数字后按回车确认";
+            captchaHintLabel.Text = UiStrings.CaptchaHint;
             captchaPanel.Left = (ClientSize.Width - captchaPanel.Width) / 2;
             captchaPanel.Top = (ClientSize.Height - captchaPanel.Height) / 2;
             captchaPanel.Visible = true;
@@ -516,7 +511,7 @@ namespace WarningApp
             }
             RefreshCaptchaCode();
             captchaTextBox.Clear();
-            captchaHintLabel.Text = "验证码不正确，请按新验证码重新输入";
+            captchaHintLabel.Text = UiStrings.CaptchaWrong;
         }
         
         // 验证码面板是否正在等待输入（钩子据此放行数字键）
