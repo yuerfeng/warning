@@ -20,8 +20,11 @@ namespace WarningApp
         private string iniFilePath = Path.Combine(Application.StartupPath, "settings.ini");
         private string imagePath = Path.Combine(Application.StartupPath, "main.png");
         
-        public int IntervalMinutes { get; set; } = 45;
-        public int RestSeconds { get; set; } = 120;
+        public int IntervalMinutes { get; set; } = 50;
+        public int RestSeconds { get; set; } = 60;
+        
+        // 结束休息的方式（长按 / 验证码 / 前 70% 禁止退出）
+        public RestExitMode ExitMode { get; set; } = RestExitMode.LongPress;
         
         // INI文件操作API
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
@@ -193,7 +196,7 @@ namespace WarningApp
                 System.Text.StringBuilder sb = new System.Text.StringBuilder(255);
                 
                 // 加载休息间隔
-                GetPrivateProfileString("Settings", "IntervalMinutes", "45", sb, sb.Capacity, iniFilePath);
+                GetPrivateProfileString("Settings", "IntervalMinutes", "50", sb, sb.Capacity, iniFilePath);
                 if (int.TryParse(sb.ToString(), out int interval))
                 {
                     IntervalMinutes = interval;
@@ -213,6 +216,13 @@ namespace WarningApp
                         RestSeconds = restMinutes * 60;
                     }
                 }
+                
+                // 加载退出方式，非法值回退为长按退出
+                GetPrivateProfileString("Settings", "ExitMode", "0", sb, sb.Capacity, iniFilePath);
+                if (int.TryParse(sb.ToString(), out int exitMode) && Enum.IsDefined(typeof(RestExitMode), exitMode))
+                {
+                    ExitMode = (RestExitMode)exitMode;
+                }
             }
         }
         
@@ -220,6 +230,7 @@ namespace WarningApp
         {
             WritePrivateProfileString("Settings", "IntervalMinutes", IntervalMinutes.ToString(), iniFilePath);
             WritePrivateProfileString("Settings", "RestSeconds", RestSeconds.ToString(), iniFilePath);
+            WritePrivateProfileString("Settings", "ExitMode", ((int)ExitMode).ToString(), iniFilePath);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

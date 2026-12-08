@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -15,7 +15,42 @@ namespace WarningApp
         private System.Windows.Forms.Timer countdownTimer = null!;
         private MainForm mainForm = null!;
         
-        private string imagePath = Path.Combine(Application.StartupPath, "main.png");
+        // 整屏自绘：背景压暗 + 呼吸光晕 + 漂浮光点 + 环形进度 + 大字倒计时
+        private RestScreenPainter painter = null!;
+        private System.Windows.Forms.Timer animationTimer = null!;
+        private Stopwatch animationClock = null!;
+        private string exitText = string.Empty;
+        private bool exitHover;
+        private bool exitLocked;
+        private float holdProgress;
+        
+        // 休息提示语轮播
+        private static readonly string[] Tips =
+        {
+            "慢慢吸气 4 秒，再缓缓呼气 6 秒",
+            "把视线移到 6 米以外的地方",
+            "站起来走动一下，活动肩膀和脖子",
+            "闭上眼，放松一下眼周肌肉",
+            "喝口水，让身体歇一会儿",
+            "转转眼球，再看看远处"
+        };
+        private const int TipIntervalMilliseconds = 9000;
+        private const int TipFadeMilliseconds = 700;
+        private int tipIndex;
+        private long tipShownAt;
+        
+        // 长按退出：按住退出按钮满 3 秒才结束休息
+        private const int LongPressMilliseconds = 3000;
+        private System.Windows.Forms.Timer? holdTimer;
+        private DateTime holdStartTime;
+        
+        // 验证码退出：需输入面板上显示的 4 位数字
+        private Panel captchaPanel = null!;
+        private Label captchaTitleLabel = null!;
+        private Label captchaCodeLabel = null!;
+        private TextBox captchaTextBox = null!;
+        private Label captchaHintLabel = null!;
+        private string captchaCode = string.Empty;
         
         // 全局键盘/鼠标钩子相关
         private delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
@@ -58,6 +93,16 @@ namespace WarningApp
             public IntPtr dwExtraInfo;
         }
         
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+        
         public WarningForm(int restSeconds, MainForm mainForm, Rectangle screenBounds)
         {
             InitializeComponent();
@@ -66,8 +111,10 @@ namespace WarningApp
             this.restSeconds = this.totalSeconds;
             this.DoubleBuffered = true;
             this.Bounds = screenBounds;
-            LoadBackgroundImage();
-            UpdateProgressBar();
+            painter = new RestScreenPainter(Path.Combine(Application.StartupPath, "main.png"));
+            InitializeCaptchaPanel();
+            InitializeAnimation();
+            UpdateExitText();
             InitializeTimer();
             
             // 全局输入屏蔽（多显示器时所有提醒窗口共享同一套钩子）
@@ -82,26 +129,46 @@ namespace WarningApp
             countdownTimer.Start();
         }
         
-        private void LoadBackgroundImage()
+        private void InitializeAnimation()
         {
-            if (File.Exists(imagePath))
+            animationClock = Stopwatch.StartNew();
+            animationTimer = new System.Windows.Forms.Timer();
+            animationTimer.Interval = 33;   // 约 30fps，动效顺滑且不吃 CPU
+            animationTimer.Tick += AnimationTimer_Tick;
+            animationTimer.Start();
+        }
+        
+        private void AnimationTimer_Tick(object? sender, EventArgs e)
+        {
+            if (animationClock.ElapsedMilliseconds - tipShownAt >= TipIntervalMilliseconds)
             {
-                try
-                {
-                    this.BackgroundImage = Image.FromFile(imagePath);
-                    this.BackgroundImageLayout = ImageLayout.Stretch;
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine("加载图片失败: " + ex.Message);
-                }
+                tipIndex = (tipIndex + 1) % Tips.Length;
+                tipShownAt = animationClock.ElapsedMilliseconds;
             }
+            Invalidate();
+        }
+        
+        // 提示语淡入淡出，尽量避免文字硬切
+        private float CurrentTipAlpha()
+        {
+            long elapsed = animationClock.ElapsedMilliseconds - tipShownAt;
+            if (elapsed < TipFadeMilliseconds)
+            {
+                return elapsed / (float)TipFadeMilliseconds;
+            }
+            long remain = TipIntervalMilliseconds - elapsed;
+            if (remain < TipFadeMilliseconds)
+            {
+                return Math.Max(0f, remain / (float)TipFadeMilliseconds);
+            }
+            return 1f;
         }
 
         private void CountdownTimer_Tick(object? sender, EventArgs e)
         {
             restSeconds--;
-            UpdateProgressBar();
+            UpdateExitText();
+            Invalidate();
             
             if (restSeconds <= 0)
             {
@@ -110,11 +177,25 @@ namespace WarningApp
             }
         }
 
-        private void UpdateProgressBar()
+        // 根据退出方式更新按钮文案（前 70% 模式下列出解锁倒计时）
+        private void UpdateExitText()
         {
-            int progress = (totalSeconds - restSeconds) * 100 / totalSeconds;
-            progressBar.Value = progress;
-            timeLabel.Text = FormatTime(restSeconds);
+            switch (mainForm.ExitMode)
+            {
+                case RestExitMode.Captcha:
+                    exitLocked = false;
+                    exitText = "退出（需验证码）";
+                    break;
+                case RestExitMode.TimeGate:
+                    int lockedSeconds = ExitUnlockElapsedSeconds - (totalSeconds - restSeconds);
+                    exitLocked = lockedSeconds > 0;
+                    exitText = lockedSeconds > 0 ? $"提前结束（{FormatTime(lockedSeconds)}）" : "提前结束";
+                    break;
+                default:
+                    exitLocked = false;
+                    exitText = "长按 3 秒退出";
+                    break;
+            }
         }
 
         private static string FormatTime(int seconds)
@@ -126,11 +207,329 @@ namespace WarningApp
             return $"{seconds / 60:00}:{seconds % 60:00}";
         }
 
-        private void ExitButton_Click(object? sender, EventArgs e)
+        // 退出按钮为自绘区域，点击由窗体自己分发
+        private void OnExitButtonClicked()
         {
-            // 点击退出按钮：立即结束所有显示器上的本次休息
+            switch (mainForm.ExitMode)
+            {
+                case RestExitMode.Captcha:
+                    ShowCaptchaPanel();
+                    break;
+                case RestExitMode.TimeGate:
+                    if (IsExitUnlocked())
+                    {
+                        EndRest();
+                    }
+                    break;
+                default:
+                    StartHold();
+                    break;
+            }
+        }
+        
+        // 真正结束本次休息：停止倒计时并关闭所有显示器上的提醒窗口
+        private void EndRest()
+        {
             countdownTimer.Stop();
+            CancelHold(false);
             InputBlocker.CloseAll();
+        }
+        
+        // 前 70% 休息时间不允许退出
+        private int ExitUnlockElapsedSeconds => (int)(totalSeconds * 0.7);
+        
+        private bool IsExitUnlocked()
+        {
+            return totalSeconds - restSeconds >= ExitUnlockElapsedSeconds;
+        }
+        
+        private void StartHold()
+        {
+            if (holdTimer != null)
+            {
+                return;
+            }
+            holdStartTime = DateTime.UtcNow;
+            holdTimer = new System.Windows.Forms.Timer();
+            holdTimer.Interval = 50;
+            holdTimer.Tick += HoldTimer_Tick;
+            holdTimer.Start();
+        }
+        
+        private void HoldTimer_Tick(object? sender, EventArgs e)
+        {
+            double progress = (DateTime.UtcNow - holdStartTime).TotalMilliseconds / LongPressMilliseconds;
+            if (progress >= 1)
+            {
+                holdProgress = 1f;
+                EndRest();
+                return;
+            }
+            holdProgress = (float)progress;
+            Invalidate();
+        }
+        
+        // 松开/移出按钮时清零长按进度
+        private void CancelHold(bool resetProgress)
+        {
+            if (holdTimer != null)
+            {
+                holdTimer.Stop();
+                holdTimer.Dispose();
+                holdTimer = null;
+            }
+            if (resetProgress && holdProgress != 0f)
+            {
+                holdProgress = 0f;
+                Invalidate();
+            }
+        }
+        
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (painter == null || animationClock == null)
+            {
+                return;
+            }
+            var frame = new RestScreenFrame
+            {
+                Clock = animationClock.Elapsed,
+                RemainingSeconds = restSeconds,
+                TotalSeconds = totalSeconds,
+                ExitText = exitText,
+                ExitHover = exitHover,
+                ExitLocked = exitLocked,
+                HoldProgress = holdProgress,
+                Tip = Tips[tipIndex],
+                TipAlpha = CurrentTipAlpha()
+            };
+            painter.Draw(e.Graphics, ClientSize, frame);
+        }
+        
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            // 整屏自绘，背景由 RestScreenPainter 一次画完，避免闪烁
+        }
+        
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Invalidate();
+        }
+        
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool hover = RestScreenPainter.ExitButtonBounds(ClientSize).Contains(e.Location);
+            if (hover != exitHover)
+            {
+                exitHover = hover;
+                Cursor = hover ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+            if (holdTimer != null && !hover)
+            {
+                CancelHold(true);
+            }
+        }
+        
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (exitHover)
+            {
+                exitHover = false;
+                Cursor = Cursors.Default;
+                Invalidate();
+            }
+            if (holdTimer != null)
+            {
+                CancelHold(true);
+            }
+        }
+        
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || !RestScreenPainter.ExitButtonBounds(ClientSize).Contains(e.Location))
+            {
+                return;
+            }
+            OnExitButtonClicked();
+        }
+        
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                CancelHold(true);
+            }
+        }
+        
+        // 退出按钮的屏幕矩形（按钮为自绘，命中判断交给输入钩子）
+        internal Rectangle GetExitButtonScreenRect()
+        {
+            return RectangleToScreen(RestScreenPainter.ExitButtonBounds(ClientSize));
+        }
+        
+        private static GraphicsPath RoundedPath(Rectangle rect, float radius)
+        {
+            float d = radius * 2f;
+            var path = new GraphicsPath();
+            path.AddArc(rect.X, rect.Y, d, d, 180f, 90f);
+            path.AddArc(rect.Right - d, rect.Y, d, d, 270f, 90f);
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0f, 90f);
+            path.AddArc(rect.X, rect.Bottom - d, d, d, 90f, 90f);
+            path.CloseFigure();
+            return path;
+        }
+        
+        private void InitializeCaptchaPanel()
+        {
+            captchaPanel = new Panel();
+            captchaPanel.BackColor = Color.FromArgb(30, 34, 42);
+            captchaPanel.Size = new Size(380, 170);
+            captchaPanel.Visible = false;
+            // 圆角外框，与新界面风格保持一致
+            using (GraphicsPath rounded = RoundedPath(new Rectangle(0, 0, captchaPanel.Width, captchaPanel.Height), 14f))
+            {
+                captchaPanel.Region = new Region(rounded);
+            }
+            
+            captchaTitleLabel = new Label();
+            captchaTitleLabel.ForeColor = Color.White;
+            captchaTitleLabel.Font = new Font("微软雅黑", 11F);
+            captchaTitleLabel.Text = "请输入验证码以结束休息";
+            captchaTitleLabel.TextAlign = ContentAlignment.MiddleCenter;
+            captchaTitleLabel.Location = new Point(0, 12);
+            captchaTitleLabel.Size = new Size(380, 26);
+            
+            captchaCodeLabel = new Label();
+            captchaCodeLabel.ForeColor = Color.FromArgb(255, 220, 120);
+            captchaCodeLabel.Font = new Font("Consolas", 26F, FontStyle.Bold);
+            captchaCodeLabel.TextAlign = ContentAlignment.MiddleCenter;
+            captchaCodeLabel.Location = new Point(0, 40);
+            captchaCodeLabel.Size = new Size(380, 46);
+            
+            captchaTextBox = new TextBox();
+            captchaTextBox.MaxLength = 4;
+            captchaTextBox.ReadOnly = true;
+            captchaTextBox.Font = new Font("Consolas", 16F);
+            captchaTextBox.TextAlign = HorizontalAlignment.Center;
+            captchaTextBox.BackColor = Color.FromArgb(70, 70, 70);
+            captchaTextBox.ForeColor = Color.White;
+            captchaTextBox.BorderStyle = BorderStyle.FixedSingle;
+            captchaTextBox.Location = new Point(110, 92);
+            captchaTextBox.Size = new Size(160, 30);
+            
+            captchaHintLabel = new Label();
+            captchaHintLabel.ForeColor = Color.FromArgb(200, 200, 200);
+            captchaHintLabel.Font = new Font("微软雅黑", 9F);
+            captchaHintLabel.Text = "输入上面的数字后按回车确认";
+            captchaHintLabel.TextAlign = ContentAlignment.MiddleCenter;
+            captchaHintLabel.Location = new Point(0, 132);
+            captchaHintLabel.Size = new Size(380, 24);
+            
+            captchaPanel.Controls.Add(captchaTitleLabel);
+            captchaPanel.Controls.Add(captchaCodeLabel);
+            captchaPanel.Controls.Add(captchaTextBox);
+            captchaPanel.Controls.Add(captchaHintLabel);
+            Controls.Add(captchaPanel);
+        }
+        
+        private void ShowCaptchaPanel()
+        {
+            if (captchaPanel.Visible)
+            {
+                return;
+            }
+            RefreshCaptchaCode();
+            captchaTextBox.Clear();
+            captchaHintLabel.Text = "输入上面的数字后按回车确认";
+            captchaPanel.Left = (ClientSize.Width - captchaPanel.Width) / 2;
+            captchaPanel.Top = (ClientSize.Height - captchaPanel.Height) / 2;
+            captchaPanel.Visible = true;
+            captchaPanel.BringToFront();
+            // 鼠标此时离开按钮区域，清掉悬停高亮
+            exitHover = false;
+            Cursor = Cursors.Default;
+        }
+        
+        private void RefreshCaptchaCode()
+        {
+            captchaCode = Random.Shared.Next(1000, 10000).ToString();
+            captchaCodeLabel.Text = captchaCode;
+        }
+        
+        // 由全局钩子直接投递验证码按键，不依赖窗口焦点，输入也不会泄漏到其他程序
+        internal void PostCaptchaKey(uint vkCode)
+        {
+            if (!IsHandleCreated)
+            {
+                return;
+            }
+            // 异步投递，避免在钩子回调内直接关闭窗口
+            BeginInvoke(new Action<uint>(HandleCaptchaKey), vkCode);
+        }
+        
+        private void HandleCaptchaKey(uint vkCode)
+        {
+            if (IsDisposed || !IsCaptchaInputVisible)
+            {
+                return;
+            }
+            if (vkCode >= 0x30 && vkCode <= 0x39)
+            {
+                if (captchaTextBox.Text.Length < 4)
+                {
+                    captchaTextBox.Text += (char)vkCode;
+                }
+            }
+            else if (vkCode >= 0x60 && vkCode <= 0x69)
+            {
+                if (captchaTextBox.Text.Length < 4)
+                {
+                    captchaTextBox.Text += (char)('0' + (vkCode - 0x60));
+                }
+            }
+            else if (vkCode == 0x08)
+            {
+                if (captchaTextBox.Text.Length > 0)
+                {
+                    captchaTextBox.Text = captchaTextBox.Text[..^1];
+                }
+            }
+            else if (vkCode == 0x0D)
+            {
+                VerifyCaptcha();
+            }
+        }
+        
+        private void VerifyCaptcha()
+        {
+            if (captchaTextBox.Text.Trim() == captchaCode)
+            {
+                EndRest();
+                return;
+            }
+            RefreshCaptchaCode();
+            captchaTextBox.Clear();
+            captchaHintLabel.Text = "验证码不正确，请按新验证码重新输入";
+        }
+        
+        // 验证码面板是否正在等待输入（钩子据此放行数字键）
+        internal bool IsCaptchaInputVisible => captchaPanel != null && captchaPanel.Visible;
+        
+        // 验证码面板的屏幕矩形（钩子据此放行该区域的鼠标点击）
+        internal Rectangle? GetCaptchaScreenRect()
+        {
+            if (captchaPanel == null || !captchaPanel.Visible || !captchaPanel.IsHandleCreated)
+            {
+                return null;
+            }
+            return captchaPanel.RectangleToScreen(captchaPanel.ClientRectangle);
         }
 
         private System.ComponentModel.IContainer? components;
@@ -141,6 +540,8 @@ namespace WarningApp
             // 主显示器窗口以 ShowDialog() 显示，模态窗口 Close() 后不会自动 Dispose()，
             // 若仅在 Dispose 中注销，关闭后钩子会一直拦截全部键盘/鼠标输入，导致系统无法操作
             countdownTimer?.Stop();
+            holdTimer?.Stop();
+            animationTimer?.Stop();
             InputBlocker.Unregister(this);
             base.OnFormClosed(e);
         }
@@ -152,6 +553,10 @@ namespace WarningApp
                 components.Dispose();
             }
             countdownTimer?.Dispose();
+            holdTimer?.Dispose();
+            animationTimer?.Dispose();
+            animationClock?.Stop();
+            painter?.Dispose();
             // 兜底：未经过 FormClosed 直接被 Dispose 时同样注销；
             // 所有提醒窗口都注销后将自动卸载全局钩子
             InputBlocker.Unregister(this);
@@ -161,44 +566,7 @@ namespace WarningApp
         private void InitializeComponent()
         {
             this.components = new System.ComponentModel.Container();
-            this.progressBar = new TransparentProgressBar();
-            this.timeLabel = new TransparentLabel();
-            this.exitButton = new TransparentButton();
             this.SuspendLayout();
-            // 
-            // progressBar
-            // 
-            this.progressBar.Dock = System.Windows.Forms.DockStyle.Bottom;
-            this.progressBar.Location = new System.Drawing.Point(0, 430);
-            this.progressBar.Name = "progressBar";
-            this.progressBar.Size = new System.Drawing.Size(800, 20);
-            this.progressBar.TabIndex = 1;
-            // 
-            // timeLabel
-            // 
-            this.timeLabel.BackColor = System.Drawing.Color.Transparent;
-            this.timeLabel.Dock = System.Windows.Forms.DockStyle.Bottom;
-            this.timeLabel.Font = new System.Drawing.Font("微软雅黑", 24F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
-            this.timeLabel.ForeColor = System.Drawing.Color.White;
-            this.timeLabel.Location = new System.Drawing.Point(0, 350);
-            this.timeLabel.Name = "timeLabel";
-            this.timeLabel.Size = new System.Drawing.Size(800, 80);
-            this.timeLabel.TabIndex = 2;
-            this.timeLabel.Text = "05:00";
-            this.timeLabel.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
-            //
-            // exitButton
-            //
-            this.exitButton.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right;
-            this.exitButton.Font = new System.Drawing.Font("微软雅黑", 12F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(134)));
-            this.exitButton.ForeColor = System.Drawing.Color.White;
-            this.exitButton.Location = new System.Drawing.Point(670, 20);
-            this.exitButton.Name = "exitButton";
-            this.exitButton.Size = new System.Drawing.Size(110, 40);
-            this.exitButton.TabIndex = 3;
-            this.exitButton.TabStop = false;
-            this.exitButton.Text = "退出休息";
-            this.exitButton.Click += new System.EventHandler(this.ExitButton_Click);
             // 
             // WarningForm
             // 
@@ -206,9 +574,7 @@ namespace WarningApp
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(800, 450);
             this.ControlBox = false;
-            this.Controls.Add(this.timeLabel);
-            this.Controls.Add(this.progressBar);
-            this.Controls.Add(this.exitButton);
+            this.DoubleBuffered = true;
             this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
@@ -220,12 +586,8 @@ namespace WarningApp
             this.TopMost = true;
             this.ResumeLayout(false);
         }
-
-        private TransparentProgressBar progressBar = null!;
-        private TransparentLabel timeLabel = null!;
-        private TransparentButton exitButton = null!;
-
-        // 全局输入拦截器：屏蔽键盘与鼠标点击（仅放行“退出按钮”），多显示器时所有提醒窗口共享同一套钩子
+        
+        // 全局输入拦截器：屏蔽键盘与鼠标点击（仅放行“退出按钮”与验证码面板），多显示器时所有提醒窗口共享同一套钩子
         private static class InputBlocker
         {
             private static IntPtr keyboardHookId = IntPtr.Zero;
@@ -298,10 +660,38 @@ namespace WarningApp
                 if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_KEYUP ||
                                    wParam == (IntPtr)WM_SYSKEYDOWN || wParam == (IntPtr)WM_SYSKEYUP))
                 {
-                    // 屏蔽所有键盘事件
+                    // 验证码面板打开时，数字键/退格/回车由钩子直接投递给面板，
+                    // 不依赖窗口焦点，也不放行给其他程序；其余按键一律屏蔽
+                    if (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN)
+                    {
+                        WarningForm? captchaForm = FindCaptchaForm();
+                        if (captchaForm != null && IsCaptchaInputKey(lParam, out uint vkCode))
+                        {
+                            captchaForm.PostCaptchaKey(vkCode);
+                        }
+                    }
                     return (IntPtr)1;
                 }
                 return CallNextHookEx(keyboardHookId, nCode, wParam, lParam);
+            }
+            
+            private static WarningForm? FindCaptchaForm()
+            {
+                foreach (WarningForm form in activeForms)
+                {
+                    if (!form.IsDisposed && form.IsHandleCreated && form.Visible && form.IsCaptchaInputVisible)
+                    {
+                        return form;
+                    }
+                }
+                return null;
+            }
+            
+            private static bool IsCaptchaInputKey(IntPtr lParam, out uint vkCode)
+            {
+                vkCode = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam).vkCode;
+                bool isDigit = (vkCode >= 0x30 && vkCode <= 0x39) || (vkCode >= 0x60 && vkCode <= 0x69);
+                return isDigit || vkCode == 0x08 || vkCode == 0x0D;
             }
 
             private static IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -318,8 +708,8 @@ namespace WarningApp
                     }
                     if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP)
                     {
-                        // 仅放行“退出按钮”区域的左键点击，其余位置一律屏蔽
-                        if (IsOverAnyExitButton(lParam))
+                        // 仅放行“退出按钮”与验证码面板区域，其余位置一律屏蔽
+                        if (IsOverInteractiveArea(lParam))
                         {
                             return CallNextHookEx(mouseHookId, nCode, wParam, lParam);
                         }
@@ -329,7 +719,7 @@ namespace WarningApp
                 return CallNextHookEx(mouseHookId, nCode, wParam, lParam);
             }
 
-            private static bool IsOverAnyExitButton(IntPtr lParam)
+            private static bool IsOverInteractiveArea(IntPtr lParam)
             {
                 var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
                 foreach (WarningForm form in activeForms)
@@ -339,8 +729,14 @@ namespace WarningApp
                     {
                         continue;
                     }
-                    var rect = form.exitButton.RectangleToScreen(form.exitButton.ClientRectangle);
-                    if (rect.Contains(data.pt))
+                    var buttonRect = form.GetExitButtonScreenRect();
+                    if (buttonRect.Contains(data.pt))
+                    {
+                        return true;
+                    }
+                    // 验证码面板区域，便于用鼠标点入输入框
+                    var captchaRect = form.GetCaptchaScreenRect();
+                    if (captchaRect.HasValue && captchaRect.Value.Contains(data.pt))
                     {
                         return true;
                     }
@@ -349,225 +745,5 @@ namespace WarningApp
             }
         }
 
-        private class TransparentProgressBar : Control
-        {
-            private int _value;
-            private int _maximum = 100;
-
-            public int Value
-            {
-                get => _value;
-                set { _value = Math.Clamp(value, 0, _maximum); Invalidate(); }
-            }
-
-            public TransparentProgressBar()
-            {
-                this.SetStyle(
-                    ControlStyles.SupportsTransparentBackColor |
-                    ControlStyles.UserPaint |
-                    ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.OptimizedDoubleBuffer,
-                    true);
-                this.BackColor = Color.Transparent;
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                base.OnPaint(e);
-                if (_maximum == 0) return;
-                int fillWidth = (int)(Width * ((double)_value / _maximum));
-                using (var brush = new SolidBrush(Color.FromArgb(160, Color.White)))
-                {
-                    e.Graphics.FillRectangle(brush, 0, 0, fillWidth, Height);
-                }
-                using (var pen = new Pen(Color.FromArgb(100, Color.White), 1))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-                }
-            }
-
-            protected override void OnPaintBackground(PaintEventArgs e)
-            {
-                if (Parent?.BackgroundImage != null)
-                {
-                    var img = Parent.BackgroundImage;
-                    var parentSize = Parent.ClientSize;
-                    var scaleX = (float)img.Width / parentSize.Width;
-                    var scaleY = (float)img.Height / parentSize.Height;
-                    var srcRect = new RectangleF(
-                        Location.X * scaleX,
-                        Location.Y * scaleY,
-                        Width * scaleX,
-                        Height * scaleY);
-                    e.Graphics.DrawImage(img, ClientRectangle, srcRect, GraphicsUnit.Pixel);
-                }
-            }
-        }
-
-        private class TransparentButton : Control
-        {
-            private bool _hover;
-
-            public TransparentButton()
-            {
-                this.SetStyle(
-                    ControlStyles.SupportsTransparentBackColor |
-                    ControlStyles.UserPaint |
-                    ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.OptimizedDoubleBuffer,
-                    true);
-                this.BackColor = Color.Transparent;
-                this.Cursor = Cursors.Hand;
-            }
-
-            protected override void OnMouseEnter(EventArgs e)
-            {
-                _hover = true;
-                Invalidate();
-                base.OnMouseEnter(e);
-            }
-
-            protected override void OnMouseLeave(EventArgs e)
-            {
-                _hover = false;
-                Invalidate();
-                base.OnMouseLeave(e);
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                base.OnPaint(e);
-                using (var brush = new SolidBrush(Color.FromArgb(_hover ? 90 : 50, Color.White)))
-                {
-                    e.Graphics.FillRectangle(brush, ClientRectangle);
-                }
-                using (var pen = new Pen(Color.FromArgb(160, Color.White), 1))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-                }
-                var format = new StringFormat
-                {
-                    Alignment = StringAlignment.Center,
-                    LineAlignment = StringAlignment.Center
-                };
-                using (var textBrush = new SolidBrush(this.ForeColor))
-                {
-                    e.Graphics.DrawString(this.Text, this.Font, textBrush, this.ClientRectangle, format);
-                }
-            }
-
-            protected override void OnPaintBackground(PaintEventArgs e)
-            {
-                if (Parent?.BackgroundImage != null)
-                {
-                    var img = Parent.BackgroundImage;
-                    var parentSize = Parent.ClientSize;
-                    var scaleX = (float)img.Width / parentSize.Width;
-                    var scaleY = (float)img.Height / parentSize.Height;
-                    var srcRect = new RectangleF(
-                        Location.X * scaleX,
-                        Location.Y * scaleY,
-                        Width * scaleX,
-                        Height * scaleY);
-                    e.Graphics.DrawImage(img, ClientRectangle, srcRect, GraphicsUnit.Pixel);
-                }
-            }
-        }
-
-        private class TransparentLabel : Control
-        {
-            private ContentAlignment _textAlign = ContentAlignment.MiddleCenter;
-            private string? _text;
-
-            public ContentAlignment TextAlign
-            {
-                get => _textAlign;
-                set { _textAlign = value; Invalidate(); }
-            }
-
-            [AllowNull]
-            public override string Text
-            {
-                get => _text ?? string.Empty;
-                set { _text = value ?? string.Empty; Invalidate(); }
-            }
-
-            public TransparentLabel()
-            {
-                this.SetStyle(
-                    ControlStyles.SupportsTransparentBackColor |
-                    ControlStyles.UserPaint |
-                    ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.OptimizedDoubleBuffer,
-                    true);
-                this.BackColor = Color.Transparent;
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                base.OnPaint(e);
-                var format = new StringFormat();
-                switch (_textAlign)
-                {
-                    case ContentAlignment.MiddleCenter:
-                        format.Alignment = StringAlignment.Center;
-                        format.LineAlignment = StringAlignment.Center;
-                        break;
-                    case ContentAlignment.TopLeft:
-                        format.Alignment = StringAlignment.Near;
-                        format.LineAlignment = StringAlignment.Near;
-                        break;
-                    case ContentAlignment.TopCenter:
-                        format.Alignment = StringAlignment.Center;
-                        format.LineAlignment = StringAlignment.Near;
-                        break;
-                    case ContentAlignment.TopRight:
-                        format.Alignment = StringAlignment.Far;
-                        format.LineAlignment = StringAlignment.Near;
-                        break;
-                    case ContentAlignment.MiddleLeft:
-                        format.Alignment = StringAlignment.Near;
-                        format.LineAlignment = StringAlignment.Center;
-                        break;
-                    case ContentAlignment.MiddleRight:
-                        format.Alignment = StringAlignment.Far;
-                        format.LineAlignment = StringAlignment.Center;
-                        break;
-                    case ContentAlignment.BottomLeft:
-                        format.Alignment = StringAlignment.Near;
-                        format.LineAlignment = StringAlignment.Far;
-                        break;
-                    case ContentAlignment.BottomCenter:
-                        format.Alignment = StringAlignment.Center;
-                        format.LineAlignment = StringAlignment.Far;
-                        break;
-                    case ContentAlignment.BottomRight:
-                        format.Alignment = StringAlignment.Far;
-                        format.LineAlignment = StringAlignment.Far;
-                        break;
-                }
-                using (var brush = new SolidBrush(this.ForeColor))
-                {
-                    e.Graphics.DrawString(this.Text, this.Font, brush, this.ClientRectangle, format);
-                }
-            }
-
-            protected override void OnPaintBackground(PaintEventArgs e)
-            {
-                if (Parent?.BackgroundImage != null)
-                {
-                    var img = Parent.BackgroundImage;
-                    var parentSize = Parent.ClientSize;
-                    var scaleX = (float)img.Width / parentSize.Width;
-                    var scaleY = (float)img.Height / parentSize.Height;
-                    var srcRect = new RectangleF(
-                        Location.X * scaleX,
-                        Location.Y * scaleY,
-                        Width * scaleX,
-                        Height * scaleY);
-                    e.Graphics.DrawImage(img, ClientRectangle, srcRect, GraphicsUnit.Pixel);
-                }
-            }
-        }
     }
 }

@@ -13,12 +13,14 @@ namespace WarningApp
             this.mainForm = mainForm;
             this.intervalNumericUpDown.Value = mainForm.IntervalMinutes;
             this.restNumericUpDown.Value = Math.Clamp(mainForm.RestSeconds, (int)this.restNumericUpDown.Minimum, (int)this.restNumericUpDown.Maximum);
+            this.exitModeComboBox.SelectedIndex = (int)mainForm.ExitMode;
         }
 
         private void saveButton_Click(object? sender, EventArgs e)
         {
             mainForm.IntervalMinutes = (int)intervalNumericUpDown.Value;
             mainForm.RestSeconds = (int)restNumericUpDown.Value;
+            mainForm.ExitMode = (RestExitMode)Math.Max(0, exitModeComboBox.SelectedIndex);
             mainForm.SaveSettings();
             mainForm.ResetTimer();
             this.Close();
@@ -45,6 +47,8 @@ namespace WarningApp
             this.saveButton = new System.Windows.Forms.Button();
             this.label3 = new System.Windows.Forms.Label();
             this.label4 = new System.Windows.Forms.Label();
+            this.label5 = new System.Windows.Forms.Label();
+            this.exitModeComboBox = new System.Windows.Forms.ComboBox();
             ((System.ComponentModel.ISupportInitialize)(this.intervalNumericUpDown)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.restNumericUpDown)).BeginInit();
             this.SuspendLayout();
@@ -84,14 +88,14 @@ namespace WarningApp
             this.restNumericUpDown.Name = "restNumericUpDown";
             this.restNumericUpDown.Size = new System.Drawing.Size(65, 25);
             this.restNumericUpDown.TabIndex = 3;
-            this.restNumericUpDown.Value = new decimal(new int[] { 120, 0, 0, 0 });
+            this.restNumericUpDown.Value = new decimal(new int[] { 60, 0, 0, 0 });
             // 
             // saveButton
             // 
-            this.saveButton.Location = new System.Drawing.Point(60, 96);
+            this.saveButton.Location = new System.Drawing.Point(112, 130);
             this.saveButton.Name = "saveButton";
             this.saveButton.Size = new System.Drawing.Size(75, 30);
-            this.saveButton.TabIndex = 4;
+            this.saveButton.TabIndex = 5;
             this.saveButton.Text = "保存";
             this.saveButton.UseVisualStyleBackColor = true;
             this.saveButton.Click += new System.EventHandler(this.saveButton_Click);
@@ -114,12 +118,35 @@ namespace WarningApp
             this.label4.TabIndex = 6;
             this.label4.Text = "秒";
             // 
+            // label5
+            // 
+            this.label5.AutoSize = true;
+            this.label5.Location = new System.Drawing.Point(12, 90);
+            this.label5.Name = "label5";
+            this.label5.Size = new System.Drawing.Size(65, 15);
+            this.label5.TabIndex = 7;
+            this.label5.Text = "退出方式：";
+            // 
+            // exitModeComboBox
+            // 
+            this.exitModeComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            this.exitModeComboBox.Items.AddRange(new object[] {
+            "长按 3 秒退出",
+            "输入验证码退出",
+            "前 70% 时间禁止退出"});
+            this.exitModeComboBox.Location = new System.Drawing.Point(83, 87);
+            this.exitModeComboBox.Name = "exitModeComboBox";
+            this.exitModeComboBox.Size = new System.Drawing.Size(195, 23);
+            this.exitModeComboBox.TabIndex = 4;
+            // 
             // SettingForm
             // 
             this.AcceptButton = this.saveButton;
             this.AutoScaleDimensions = new System.Drawing.SizeF(8F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(194, 138);
+            this.ClientSize = new System.Drawing.Size(300, 174);
+            this.Controls.Add(this.exitModeComboBox);
+            this.Controls.Add(this.label5);
             this.Controls.Add(this.label4);
             this.Controls.Add(this.label3);
             this.Controls.Add(this.saveButton);
@@ -146,5 +173,7 @@ namespace WarningApp
         private Button saveButton = null!;
         private Label label3 = null!;
         private Label label4 = null!;
+        private Label label5 = null!;
+        private ComboBox exitModeComboBox = null!;
     }
 }
